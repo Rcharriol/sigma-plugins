@@ -29,6 +29,14 @@
   .thumb.n3, .thumb.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
   .thumb.n3 img:first-child { grid-row: span 2; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; min-height: 0; }
+  /* Video cards (exactly 2 images = opening frame + matching static): static fills the card,
+     opening frame sits as a picture-in-picture inset at the bottom right (Ra's sketch 2026-12-02). */
+  .thumb.pip { display: block; position: relative; overflow: hidden; }
+  .thumb.pip img.main { position: absolute; inset: 0; }
+  .thumb.pip img.inset { position: absolute; right: 4%; bottom: 0; width: 40%; height: 55%; border: 2px solid #fff;
+    border-bottom: none; border-radius: 6px 6px 0 0; box-sizing: border-box; box-shadow: 0 -2px 12px rgba(0,0,0,.35); }
+  .thumb.pip .tag { position: absolute; right: 4%; bottom: 55%; margin-bottom: 4px; font-size: 10px; font-weight: 700;
+    color: #fff; background: rgba(17,24,39,.75); padding: 1px 6px; border-radius: 4px; }
   .body { padding: 12px 14px 14px; }
   .label { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #6b7280; }
   .num { font-size: 34px; font-weight: 700; line-height: 1.1; margin: 4px 0 6px; }
@@ -77,9 +85,12 @@
     grid.innerHTML = cards.map(function (c, i) {
       var n = String(c.number || '').trim();
       var tone = n.charAt(0) === '+' ? ' pos' : (n.charAt(0) === '-' ? ' neg' : '');
-      return '<div class="card" data-i="' + i + '">' +
-        '<div class="thumb n' + Math.max(1, c.images.length) + '">' +
-        c.images.map(function (u) { return '<img loading="lazy" src="' + esc(u) + '" alt="">'; }).join('') + '</div>' +
+      var thumb = c.images.length === 2
+        ? '<div class="thumb pip"><img class="main" loading="lazy" src="' + esc(c.images[1]) + '" alt="">' +
+          '<img class="inset" loading="lazy" src="' + esc(c.images[0]) + '" alt=""><span class="tag">Opening frame</span></div>'
+        : '<div class="thumb n' + Math.max(1, c.images.length) + '">' +
+          c.images.map(function (u) { return '<img loading="lazy" src="' + esc(u) + '" alt="">'; }).join('') + '</div>';
+      return '<div class="card" data-i="' + i + '">' + thumb +
         '<div class="body"><div class="label">' + esc(c.label) + '</div><div class="num' + tone + '">' + esc(n) + '</div>' +
         '<div class="head">' + esc(c.headline) + '</div><div class="detail">' + esc(c.detail) + '</div></div></div>';
     }).join('');
