@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<!--
+  coach-notes/index.html: Sigma custom plugin (@sigmacomputing/plugin), single file, vanilla JS.
+  Built 2026-12-02 for the Habit Creative Viewer "Coach notes" page (later the Habit master dash).
+  Hosted on GitHub Pages (public repo Rcharriol/sigma-plugins); this copy in the Exverus repo is the source of truth.
+
+  One card per row, in the order of the "order" column: image (or a 2x2 mosaic when the images column holds
+  several '; '-joined links), small label, big number, headline, detail line. Clicking a card shows the images large.
+  Sigma repeaters can't hold images, which is why this is a plugin.
+
+  Editor panel: source (element); order, label, number, headline, detail, images (columns).
+  No client data in this file: the standalone preview uses generic demo cards.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Coach notes</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent;
+    font-family: Helvetica, Arial, sans-serif; color: #1f2328; }
+  body { overflow-y: auto; overflow-x: hidden; }
+  #grid { display: grid; gap: 14px; padding: 4px; box-sizing: border-box; }
+  .card { border: 1px solid #e5e7eb; border-radius: 12px; overflow: hidden; background: #fff; cursor: pointer;
+    display: flex; flex-direction: column; transition: box-shadow .15s, transform .15s; }
+  .card:hover { box-shadow: 0 4px 14px rgba(0,0,0,.08); transform: translateY(-1px); }
+  .thumb { width: 100%; aspect-ratio: 4 / 3; background: #f3f4f6; display: grid; gap: 2px; }
+  .thumb.n1 { grid-template-columns: 1fr; }
+  .thumb.n2 { grid-template-columns: 1fr 1fr; }
+  .thumb.n3, .thumb.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+  .thumb.n3 img:first-child { grid-row: span 2; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; min-height: 0; }
+  .body { padding: 12px 14px 14px; }
+  .label { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #6b7280; }
+  .num { font-size: 34px; font-weight: 700; line-height: 1.1; margin: 4px 0 6px; }
+  .num.pos { color: #2e9e4f; } .num.neg { color: #d64541; }
+  .head { font-size: 14px; font-weight: 700; line-height: 1.3; }
+  .detail { font-size: 12px; color: #4b5563; line-height: 1.45; margin-top: 6px; }
+  #overlay { position: fixed; inset: 0; background: rgba(17,24,39,.6); display: none; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+  #overlay.open { display: flex; }
+  #modal { background: #fff; border-radius: 12px; max-width: 900px; width: 100%; max-height: 100%; overflow: auto; padding: 14px; box-sizing: border-box; position: relative; }
+  #m-imgs { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; margin-top: 10px; }
+  #m-imgs img { width: 100%; border-radius: 6px; display: block; }
+  #m-close { position: absolute; top: 6px; right: 10px; border: none; background: none; font-size: 22px; cursor: pointer; color: #6b7280; }
+</style>
+</head>
+<body>
+<div id="grid"></div>
+<div id="overlay"><div id="modal"><button id="m-close" title="Close">×</button><div id="m-text"></div><div id="m-imgs"></div></div></div>
+
+<!-- React must load before the SDK UMD build, or SigmaPlugin.client is never created (silent demo-data fallback). -->
+<script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/@sigmacomputing/plugin@1.2.0/dist/umd/sigmacomputing-plugin.umd.js"></script>
+<script>
+(function () {
+  'use strict';
+  var cards = [];
+
+  function synth() {
+    return [
+      { order: 1, label: 'Keep funding', number: '123', headline: 'Demo concept A', detail: 'Beats its ad set by 23%.', images: [] },
+      { order: 2, label: 'Consider pausing', number: '81', headline: 'Demo concept B', detail: 'Trails its ad set by 19%.', images: [] },
+      { order: 3, label: 'What wins', number: '+25', headline: 'Demo trait', detail: 'Index 108 with it vs 83 without.', images: [] }
+    ];
+  }
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function split(s) { return String(s || '').split(/;\s*/).filter(function (u) { return u.trim(); }).slice(0, 4); }
+
+  function layout() {
+    var w = document.body.clientWidth;
+    var cols = Math.max(1, Math.min(cards.length || 1, Math.floor((w - 8) / 200)));
+    document.getElementById('grid').style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
+  }
+
+  function render() {
+    var grid = document.getElementById('grid');
+    grid.innerHTML = cards.map(function (c, i) {
+      var n = String(c.number || '').trim();
+      var tone = n.charAt(0) === '+' ? ' pos' : (n.charAt(0) === '-' ? ' neg' : '');
+      return '<div class="card" data-i="' + i + '">' +
+        '<div class="thumb n' + Math.max(1, c.images.length) + '">' +
+        c.images.map(function (u) { return '<img loading="lazy" src="' + esc(u) + '" alt="">'; }).join('') + '</div>' +
+        '<div class="body"><div class="label">' + esc(c.label) + '</div><div class="num' + tone + '">' + esc(n) + '</div>' +
+        '<div class="head">' + esc(c.headline) + '</div><div class="detail">' + esc(c.detail) + '</div></div></div>';
+    }).join('');
+    [].forEach.call(grid.querySelectorAll('.card'), function (el) {
+      el.addEventListener('click', function () { open(cards[Number(el.getAttribute('data-i'))]); });
+    });
+    layout();
+  }
+
+  function open(c) {
+    document.getElementById('m-text').innerHTML = '<div class="label">' + esc(c.label) + '</div><div class="head" style="font-size:16px;margin:4px 30px 2px 0">' +
+      esc(c.number) + ' · ' + esc(c.headline) + '</div><div class="detail">' + esc(c.detail) + '</div>';
+    document.getElementById('m-imgs').innerHTML = c.images.map(function (u) { return '<img src="' + esc(u) + '" alt="">'; }).join('');
+    document.getElementById('overlay').className = 'open';
+  }
+  document.getElementById('m-close').onclick = function () { document.getElementById('overlay').className = ''; };
+  document.getElementById('overlay').onclick = function (e) { if (e.target.id === 'overlay') this.className = ''; };
+
+  function setCards(list) {
+    cards = list.slice().sort(function (a, b) { return (a.order == null ? 1e9 : a.order) - (b.order == null ? 1e9 : b.order); });
+    render();
+  }
+  setCards(synth());
+
+  var client = (window.SigmaPlugin && window.SigmaPlugin.client) || null;
+  if (client) {
+    client.config.configureEditorPanel([
+      { name: 'source', type: 'element' },
+      { name: 'order', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'label', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'number', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'headline', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'detail', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'images', type: 'column', source: 'source', allowMultiple: false }
+    ]);
+    var unsub = null;
+    client.config.subscribe(function (config) {
+      if (unsub) { unsub(); unsub = null; }
+      if (!config || !config.source || !config.headline) { setCards(synth()); return; }
+      unsub = client.elements.subscribeToElementData(config.source, function (data) {
+        try {
+          var col = function (k) { return (config[k] && data[config[k]]) || []; };
+          var o = col('order'), l = col('label'), n = col('number'), h = col('headline'), d = col('detail'), im = col('images');
+          var list = [];
+          for (var i = 0; i < h.length; i++) {
+            list.push({ order: o[i] == null || o[i] === '' ? null : Number(o[i]), label: l[i], number: n[i], headline: h[i], detail: d[i], images: split(im[i]) });
+          }
+          setCards(list);
+        } catch (e) { setCards([]); }
+      });
+    });
+  }
+
+  new ResizeObserver(function () { layout(); }).observe(document.body);
+})();
+</script>
+</body>
+</html>
