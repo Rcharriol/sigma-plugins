@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<!--
+  card-gallery/index.html: Sigma custom plugin (@sigmacomputing/plugin), single file, vanilla JS.
+  Built 2026-12-02 for the Habit Creative Viewer Overview ("Concepts out-earning their ad sets").
+  Hosted on GitHub Pages (public repo Rcharriol/sigma-plugins); this copy in the Exverus repo is the source of truth.
+
+  One card per row: image, name, index, status badge (Live / Paused), format badge (Image / Video).
+  Sorted live first, then highest index. Clicking a card opens it larger with its tags as chips
+  (tags column = one string split on '; ').
+
+  Editor panel: source (element); image, title, index, status, format, tags (columns); live value (text, default "Live").
+  No client data in this file: the standalone preview uses generic demo cards.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Card gallery</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #fff;
+    font-family: Helvetica, Arial, sans-serif; color: #1f2328; }
+  body { overflow-y: auto; overflow-x: hidden; }
+  #grid { display: grid; gap: 12px; padding: 10px; box-sizing: border-box; }
+  .card { border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden; cursor: pointer; background: #fff;
+    transition: box-shadow .15s, transform .15s; display: flex; flex-direction: column; }
+  .card:hover { box-shadow: 0 4px 14px rgba(0,0,0,.08); transform: translateY(-1px); }
+  .thumb { position: relative; width: 100%; aspect-ratio: 1 / 1; background: #f3f4f6; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .badges { position: absolute; top: 8px; left: 8px; display: flex; gap: 4px; }
+  .badge { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: rgba(255,255,255,.92); color: #374151; }
+  .badge.live { background: #2e9e4f; color: #fff; }
+  .idx { position: absolute; top: 8px; right: 8px; font-size: 13px; font-weight: 700; padding: 3px 8px; border-radius: 8px;
+    background: rgba(17,24,39,.85); color: #fff; }
+  .body { padding: 8px 10px 10px; }
+  .title { font-size: 13px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .hint { font-size: 11px; color: #9ca3af; margin-top: 3px; }
+  #empty { display: none; padding: 30px; text-align: center; color: #9ca3af; font-size: 13px; }
+  #overlay { position: fixed; inset: 0; background: rgba(17,24,39,.55); display: none; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+  #overlay.open { display: flex; }
+  #modal { background: #fff; border-radius: 12px; max-width: 760px; width: 100%; max-height: 100%; overflow: auto; display: flex; flex-wrap: wrap; }
+  #m-img { flex: 1 1 280px; max-width: 420px; background: #f3f4f6; }
+  #m-img img { width: 100%; display: block; }
+  #m-info { flex: 1 1 240px; padding: 14px 16px; box-sizing: border-box; }
+  #m-info h3 { margin: 0 24px 6px 0; font-size: 16px; }
+  #m-meta { font-size: 12px; color: #4b5563; margin-bottom: 10px; }
+  .chip { display: inline-block; font-size: 11px; padding: 3px 8px; margin: 0 4px 5px 0; border-radius: 999px; background: #f3f4f6; color: #374151; }
+  .chip.free { background: #eef6ff; color: #1d4ed8; }
+  .chip.copy { background: #fdf4e7; color: #92400e; }
+  #m-close { position: absolute; margin-left: -34px; margin-top: 8px; border: none; background: none; font-size: 20px; cursor: pointer; color: #6b7280; }
+</style>
+</head>
+<body>
+<div id="grid"></div>
+<div id="empty">No concepts for this selection</div>
+<div id="overlay"><div id="modal"><div id="m-img"></div><div id="m-info"><button id="m-close" title="Close">×</button><h3 id="m-title"></h3><div id="m-meta"></div><div id="m-tags"></div></div></div></div>
+
+<!-- React must load before the SDK UMD build, or SigmaPlugin.client is never created (silent demo-data fallback). -->
+<script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/@sigmacomputing/plugin@1.2.0/dist/umd/sigmacomputing-plugin.umd.js"></script>
+<script>
+(function () {
+  'use strict';
+  var cards = [], liveValue = 'Live';
+
+  function synth() {
+    return [
+      { title: 'Demo concept A', index: 142, status: 'Live', format: 'Image', tags: 'Hero Product: burger; Price On Image: none; #demo tag', image: null },
+      { title: 'Demo concept B', index: 128, status: 'Paused', format: 'Video', tags: 'Ad Text Tone: playful', image: null },
+      { title: 'Demo concept C', index: 117, status: 'Live', format: 'Image', tags: '', image: null }
+    ];
+  }
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function isLive(c) { return String(c.status || '').toLowerCase() === liveValue.toLowerCase(); }
+
+  function sortCards(list) {
+    return list.slice().sort(function (a, b) {
+      var la = isLive(a) ? 1 : 0, lb = isLive(b) ? 1 : 0;
+      if (la !== lb) return lb - la;
+      return (b.index == null ? -1e9 : b.index) - (a.index == null ? -1e9 : a.index);
+    });
+  }
+
+  // Column count from the actual width, recomputed on every resize.
+  function layout() {
+    var w = document.body.clientWidth;
+    var cols = Math.max(1, Math.min(6, Math.floor((w - 20) / 190)));
+    document.getElementById('grid').style.gridTemplateColumns = 'repeat(' + cols + ', minmax(0, 1fr))';
+  }
+
+  function render() {
+    var grid = document.getElementById('grid');
+    document.getElementById('empty').style.display = cards.length ? 'none' : 'block';
+    grid.innerHTML = cards.map(function (c, i) {
+      return '<div class="card" data-i="' + i + '">' +
+        '<div class="thumb">' + (c.image ? '<img loading="lazy" src="' + esc(c.image) + '" alt="">' : '') +
+        '<div class="badges">' + (c.status ? '<span class="badge' + (isLive(c) ? ' live' : '') + '">' + esc(c.status) + '</span>' : '') +
+        (c.format ? '<span class="badge">' + esc(c.format) + '</span>' : '') + '</div>' +
+        (c.index != null ? '<div class="idx">' + Math.round(c.index) + '</div>' : '') + '</div>' +
+        '<div class="body"><div class="title">' + esc(c.title) + '</div><div class="hint">index ' + (c.index != null ? Math.round(c.index) : 'n/a') + ' · click for tags</div></div></div>';
+    }).join('');
+    [].forEach.call(grid.querySelectorAll('.card'), function (el) {
+      el.addEventListener('click', function () { open(cards[Number(el.getAttribute('data-i'))]); });
+    });
+    layout();
+  }
+
+  function open(c) {
+    document.getElementById('m-img').innerHTML = c.image ? '<img src="' + esc(c.image) + '" alt="">' : '';
+    document.getElementById('m-title').textContent = c.title || '';
+    document.getElementById('m-meta').textContent = [c.status, c.format, c.index != null ? 'result index ' + Math.round(c.index) : null].filter(Boolean).join(' · ');
+    var tags = String(c.tags || '').split(/;\s*/).filter(function (t) { return t.trim(); });
+    document.getElementById('m-tags').innerHTML = tags.length ? tags.map(function (t) {
+      var cls = t.charAt(0) === '#' ? 'chip free' : (t.indexOf('Ad Text') === 0 ? 'chip copy' : 'chip');
+      return '<span class="' + cls + '">' + esc(t.charAt(0) === '#' ? t.slice(1) : t) + '</span>';
+    }).join('') : '<span style="font-size:12px;color:#9ca3af">No tags yet (videos have ad text tags only)</span>';
+    document.getElementById('overlay').className = 'open';
+  }
+  document.getElementById('m-close').onclick = function () { document.getElementById('overlay').className = ''; };
+  document.getElementById('overlay').onclick = function (e) { if (e.target.id === 'overlay') this.className = ''; };
+
+  function setCards(list) { cards = sortCards(list); render(); }
+  setCards(synth());
+
+  var client = (window.SigmaPlugin && window.SigmaPlugin.client) || null;
+  if (client) {
+    client.config.configureEditorPanel([
+      { name: 'source', type: 'element' },
+      { name: 'image', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'title', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'index', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'status', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'format', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'tags', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'liveValue', type: 'text', label: 'Status value that sorts first (default Live)' }
+    ]);
+    var unsub = null;
+    client.config.subscribe(function (config) {
+      if (unsub) { unsub(); unsub = null; }
+      liveValue = (config && config.liveValue) || 'Live';
+      if (!config || !config.source || !config.title) { setCards(synth()); return; }
+      unsub = client.elements.subscribeToElementData(config.source, function (data) {
+        try {
+          var col = function (k) { return (config[k] && data[config[k]]) || []; };
+          var t = col('title'), im = col('image'), ix = col('index'), st = col('status'), fm = col('format'), tg = col('tags');
+          var list = [];
+          for (var i = 0; i < t.length; i++) {
+            var v = ix[i];
+            list.push({ title: t[i], image: im[i], index: (v == null || v === '') ? null : Number(v), status: st[i], format: fm[i], tags: tg[i] });
+          }
+          setCards(list);
+        } catch (e) { setCards([]); }
+      });
+    });
+  }
+
+  new ResizeObserver(function () { layout(); }).observe(document.body);
+})();
+</script>
+</body>
+</html>
