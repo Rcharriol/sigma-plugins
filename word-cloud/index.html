@@ -72,7 +72,7 @@
 <script>
 (function () {
   'use strict';
-  var MAX_WORDS = 70;
+  var maxWords = 150;   // overridable from the editor panel (Max words)
   var FONT = 'Helvetica, Arial, sans-serif';   // canvas rejects -apple-system: measuring and drawing must use the same family
   var words = [];      // [{text, ads:[{ad,index,verdict,image}], n, avg}]
   var selected = null, pos = 0;
@@ -105,7 +105,7 @@
       return w;
     });
     out.sort(function (a, b) { return b.n - a.n || (b.avg || 0) - (a.avg || 0); });
-    return out.slice(0, MAX_WORDS);
+    return out.slice(0, maxWords);
   }
 
   function color(avg) {
@@ -127,18 +127,18 @@
     if (!words.length || W < 40 || H < 40) return;
     var ns_ = words.map(function (w) { return w.n; });
     var maxN = Math.max.apply(null, ns_), minN = Math.min.apply(null, ns_);
-    var base = Math.max(10, Math.min(W, H) / 9);
-    var minF = Math.max(9, base * 0.28);
+    var base = Math.max(10, Math.min(W, H) / (words.length > 80 ? 11 : 9));
+    var minF = Math.max(8, base * 0.25);
     var placed = [], ns = 'http://www.w3.org/2000/svg';
     var ctx = document.createElement('canvas').getContext('2d');
     words.forEach(function (w, i) {
       var t = maxN === minN ? 0.5 : (Math.sqrt(w.n) - Math.sqrt(minN)) / (Math.sqrt(maxN) - Math.sqrt(minN));
-      var size = Math.max(9, Math.round(minF + Math.max(0, t) * (base - minF)));
+      var size = Math.max(8, Math.round(minF + Math.max(0, t) * (base - minF)));
       ctx.font = '600 ' + size + 'px ' + FONT;
-      var tw = ctx.measureText(w.text).width + 4, th = size * 1.05;
+      var tw = ctx.measureText(w.text).width + 3, th = size * 1.0;
       var ok = false, x = 0, y = 0;
-      for (var s = 0; s < 6000; s++) {
-        var a = 0.1 * s, r = 1.2 * a;   // Archimedean spiral, reaches ~720px
+      for (var s = 0; s < 9000; s++) {
+        var a = 0.07 * s, r = 0.9 * a;   // Archimedean spiral, fine steps, reaches ~570px
         x = W / 2 + r * Math.cos(a) * Math.max(1, W / H) - tw / 2;
         y = H / 2 + r * Math.sin(a) - th / 2;
         if (x < 2 || y < 2 || x + tw > W - 2 || y + th > H - 2) continue;
@@ -216,11 +216,14 @@
       { name: 'ad', type: 'column', source: 'source', allowMultiple: false },
       { name: 'index', type: 'column', source: 'source', allowMultiple: false },
       { name: 'verdict', type: 'column', source: 'source', allowMultiple: false },
-      { name: 'image', type: 'column', source: 'source', allowMultiple: false }
+      { name: 'image', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'maxWords', type: 'text', label: 'Max words (default 150)' }
     ]);
     var unsub = null;
     client.config.subscribe(function (config) {
       if (unsub) { unsub(); unsub = null; }
+      var mw = parseInt(config && config.maxWords, 10);
+      maxWords = mw > 0 ? mw : 150;
       if (!config || !config.source || !config.word) { setWords(synth()); return; }
       unsub = client.elements.subscribeToElementData(config.source, function (data) {
         try {
