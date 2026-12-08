@@ -11,7 +11,8 @@
   Brand pills on top (All + each brand, biggest first). Paid revenue per ClubReady lead on the right.
 
   Editor panel: source (element); brand, native, crleads, booked, attended, package, member, cancel, revenue (columns).
-  Rows can be at any grain: the plugin sums them per brand. ?dark = light text for a dark band.
+  Rows can be at any grain: the plugin sums them per brand, counting identical repeated rows once (grouped tables repeat
+  group totals on every base row). ?dark = light text for a dark band.
   No client data in this file: the standalone preview uses generic demo numbers.
 -->
 <html>
@@ -83,8 +84,14 @@
   function setRows(rows) {
     byBrand = {};
     var all = { brand: 'All brands' };
+    // A grouped Sigma table arrives one row per base row, with the group totals repeated on each.
+    // Count each identical brand + values row once, so binding group totals doesn't multiply them.
+    var seen = {};
     rows.forEach(function (r) {
       var b = r.brand || 'Other';
+      var sig = b + '|' + KEYS.concat(['cancel', 'revenue']).map(function (k) { return r[k]; }).join('|');
+      if (seen[sig]) return;
+      seen[sig] = true;
       var t = byBrand[b] || (byBrand[b] = { brand: b });
       KEYS.concat(['cancel', 'revenue']).forEach(function (k) {
         var v = Number(r[k]) || 0; t[k] = (t[k] || 0) + v; all[k] = (all[k] || 0) + v;
