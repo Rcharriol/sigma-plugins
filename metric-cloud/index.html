@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<!--
+  metric-cloud/index.html: Sigma custom plugin (@sigmacomputing/plugin), single file, vanilla JS.
+  Built 2026-12-08 for the Pirate Ship Outcomes keyword page. Hosted on GitHub Pages
+  (public repo Rcharriol/sigma-plugins); this copy in the Exverus repo is the source of truth, push changes there.
+
+  Generic "spend cloud": one row per word (keyword, ad set, state...). Rows with the same word are summed.
+    size  = cost (spend)
+    color = cost / outcome vs the median word: green = cheaper than median, red = pricier, grey = no outcomes yet
+  Clicking a word opens a side panel with its numbers.
+
+  Editor panel:
+    source   (element)  the bound table
+    word     (column)   label
+    cost     (column)   spend (sizes the word)
+    outcome  (column)   outcomes, e.g. activations (colors the word via cost per outcome)
+    signups  (column)   optional extra count shown in the panel
+    group    (column)   optional subtitle (e.g. campaign)
+    exclude  (text)     comma-separated words to skip (e.g. "(not tracked),All other keywords")
+    outcomeLabel (text) e.g. "activation" (default "outcome")
+  No client data in this file: the standalone preview uses generic demo words.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Metric cloud</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #fff;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #141414; }
+  #root { display: flex; width: 100%; height: 100%; box-sizing: border-box; }
+  #cloud-wrap { position: relative; flex: 1 1 auto; min-width: 0; }
+  #cloud { display: block; width: 100%; height: 100%; }
+  #cloud text { cursor: pointer; transition: opacity .15s; }
+  #cloud text:hover { opacity: .7; }
+  #cloud text.dim { opacity: .2; }
+  #legend { position: absolute; left: 10px; bottom: 6px; font-size: 11px; color: #6b6660; pointer-events: none; }
+  #legend span { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin: 0 4px 0 12px; vertical-align: -1px; }
+  #legend span:first-child { margin-left: 0; }
+  #panel { display: none; flex: 0 0 34%; max-width: 300px; border-left: 1px solid #e4ded5; padding: 14px 16px; box-sizing: border-box; overflow-y: auto; }
+  #panel.open { display: block; }
+  #panel h3 { margin: 0 0 2px; font-size: 16px; }
+  #panel .sub { font-size: 12px; color: #6b6660; margin-bottom: 14px; }
+  .stat { margin-bottom: 12px; }
+  .stat .k { font-size: 11px; color: #6b6660; text-transform: uppercase; letter-spacing: .04em; }
+  .stat .v { font-size: 22px; font-weight: 700; }
+  #close { float: right; border: none; background: none; font-size: 18px; cursor: pointer; color: #6b6660; }
+  #empty { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; color: #9ca3af; font-size: 13px; }
+</style>
+</head>
+<body>
+<div id="root">
+  <div id="cloud-wrap">
+    <svg id="cloud"></svg>
+    <div id="empty">No data</div>
+    <div id="legend"><span style="background:#008e00"></span>cheaper than median<span style="background:#d0543c"></span>pricier<span style="background:#b5aea5"></span>none yet · size = spend</div>
+  </div>
+  <div id="panel">
+    <button id="close" title="Close">×</button>
+    <h3 id="p-word"></h3>
+    <div class="sub" id="p-sub"></div>
+    <div id="p-stats"></div>
+  </div>
+</div>
+
+<!-- React must load before the SDK UMD build, or SigmaPlugin.client is never created (silent demo-data fallback). -->
+<script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/@sigmacomputing/plugin@1.2.0/dist/umd/sigmacomputing-plugin.umd.js"></script>
+<script>
+(function () {
+  'use strict';
+  var FONT = 'Helvetica, Arial, sans-serif';
+  var words = [], selected = null, median = null, outLabel = 'outcome';
+
+  function synth() {
+    return [['shipping rates', 9000, 600], ['cheap labels', 7000, 500], ['brand name', 4000, 6000], ['rate calculator', 6500, 380],
+      ['ship packages', 4200, 300], ['competitor', 2500, 150], ['postage', 1500, 0], ['label printer', 900, 40]]
+      .map(function (d) { return { text: d[0], cost: d[1], out: d[2], signups: null, group: 'Demo' }; });
+  }
+
+  function money(v) {
+    if (v == null || !isFinite(v)) return '–';
+    if (Math.abs(v) >= 1000) return '$' + Math.round(v).toLocaleString('en-US');
+    return '$' + v.toFixed(2);
+  }
+
+  function finish(ws) {
+    ws.forEach(function (w) { w.cpa = w.out > 0 ? w.cost / w.out : null; });
+    var cpas = ws.map(function (w) { return w.cpa; }).filter(function (v) { return v != null; }).sort(function (a, b) { return a - b; });
+    median = cpas.length ? cpas[Math.floor(cpas.length / 2)] : null;
+    ws.sort(function (a, b) { return b.cost - a.cost; });
+    return ws;
+  }
+
+  function color(w) {
+    if (w.cpa == null || median == null) return '#b5aea5';
+    var r = w.cpa / median;
+    if (r <= 0.6) return '#007a00';
+    if (r < 0.95) return '#3aa63a';
+    if (r <= 1.05) return '#6b6660';
+    if (r < 1.6) return '#e07a62';
+    return '#d0543c';
+  }
+
+  function draw() {
+    var svg = document.getElementById('cloud'), wrap = document.getElementById('cloud-wrap');
+    var W = wrap.clientWidth, H = wrap.clientHeight - 20;
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    document.getElementById('empty').style.display = words.length ? 'none' : 'flex';
+    if (!words.length || W < 40 || H < 40) return;
+    var cs = words.map(function (w) { return w.cost; });
+    var maxC = Math.max.apply(null, cs), minC = Math.min.apply(null, cs);
+    var base = Math.max(14, Math.min(W / 9, H / 5));
+    var minF = Math.max(10, base * 0.3);
+    var placed = [], ns = 'http://www.w3.org/2000/svg', ctx = document.createElement('canvas').getContext('2d');
+    words.forEach(function (w) {
+      var t = maxC === minC ? 0.5 : (Math.sqrt(w.cost) - Math.sqrt(minC)) / (Math.sqrt(maxC) - Math.sqrt(minC));
+      var size = Math.round(minF + Math.max(0, t) * (base - minF));
+      ctx.font = '700 ' + size + 'px ' + FONT;
+      var tw = ctx.measureText(w.text).width + 4, th = size;
+      var ok = false, x = 0, y = 0;
+      for (var s = 0; s < 9000; s++) {
+        var a = 0.07 * s, r = 0.9 * a;
+        x = W / 2 + r * Math.cos(a) * Math.max(1, W / H) - tw / 2;
+        y = H / 2 + r * Math.sin(a) - th / 2;
+        if (x < 2 || y < 2 || x + tw > W - 2 || y + th > H - 2) continue;
+        var hit = false;
+        for (var j = 0; j < placed.length; j++) {
+          var p = placed[j];
+          if (x < p.x + p.w && x + tw > p.x && y < p.y + p.h && y + th > p.y) { hit = true; break; }
+        }
+        if (!hit) { ok = true; break; }
+      }
+      if (!ok) return;
+      placed.push({ x: x, y: y, w: tw, h: th });
+      var el = document.createElementNS(ns, 'text');
+      el.setAttribute('x', x + 2);
+      el.setAttribute('y', y + size * 0.85);
+      el.setAttribute('font-size', size);
+      el.setAttribute('font-weight', '700');
+      el.setAttribute('font-family', FONT);
+      el.setAttribute('fill', color(w));
+      if (selected && selected.text !== w.text) el.setAttribute('class', 'dim');
+      el.textContent = w.text;
+      var title = document.createElementNS(ns, 'title');
+      title.textContent = w.text + ': ' + money(w.cost) + ' spend, ' + (w.cpa != null ? money(w.cpa) + ' per ' + outLabel : 'no ' + outLabel + 's yet');
+      el.appendChild(title);
+      el.addEventListener('click', function () { selected = (selected && selected.text === w.text) ? null : w; showPanel(); draw(); });
+      svg.appendChild(el);
+    });
+  }
+
+  function stat(k, v) { return '<div class="stat"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>'; }
+
+  function showPanel() {
+    var panel = document.getElementById('panel');
+    if (!selected) { panel.className = ''; return; }
+    panel.className = 'open';
+    var w = selected;
+    document.getElementById('p-word').textContent = w.text;
+    document.getElementById('p-sub').textContent = w.group || '';
+    var h = stat('Spend', money(w.cost));
+    if (w.signups != null) h += stat('Signups', Math.round(w.signups).toLocaleString('en-US'));
+    h += stat(outLabel + 's', Math.round(w.out).toLocaleString('en-US'));
+    h += stat('Cost per ' + outLabel, w.cpa != null ? money(w.cpa) : '–');
+    if (w.cpa != null && median != null) h += stat('vs median word', (w.cpa / median).toFixed(1) + '×');
+    document.getElementById('p-stats').innerHTML = h;
+  }
+  document.getElementById('close').onclick = function () { selected = null; showPanel(); draw(); };
+
+  function setWords(ws) {
+    words = finish(ws);
+    if (selected) selected = words.filter(function (w) { return w.text === selected.text; })[0] || null;
+    showPanel(); draw();
+  }
+
+  setWords(synth());
+
+  var client = (window.SigmaPlugin && window.SigmaPlugin.client) || null;
+  if (client) {
+    client.config.configureEditorPanel([
+      { name: 'source', type: 'element' },
+      { name: 'word', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'cost', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'outcome', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'signups', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'group', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'exclude', type: 'text', label: 'Skip words (comma-separated)' },
+      { name: 'outcomeLabel', type: 'text', label: 'Outcome name (e.g. activation)' }
+    ]);
+    var unsub = null;
+    client.config.subscribe(function (config) {
+      if (unsub) { unsub(); unsub = null; }
+      outLabel = (config && config.outcomeLabel) || 'outcome';
+      var skip = {};
+      String((config && config.exclude) || '').split(',').forEach(function (s) { s = s.trim(); if (s) skip[s.toLowerCase()] = 1; });
+      if (!config || !config.source || !config.word || !config.cost) { setWords(synth()); return; }
+      unsub = client.elements.subscribeToElementData(config.source, function (data) {
+        try {
+          var col = function (k) { return (config[k] && data[config[k]]) || []; };
+          var wc = col('word'), cc = col('cost'), oc = col('outcome'), sc = col('signups'), gc = col('group');
+          var m = {};
+          for (var i = 0; i < wc.length; i++) {
+            if (wc[i] == null || String(wc[i]).trim() === '') continue;
+            var k = String(wc[i]).trim();
+            if (skip[k.toLowerCase()]) continue;
+            var w = m[k] || (m[k] = { text: k, cost: 0, out: 0, signups: config.signups ? 0 : null, group: gc[i] || '' });
+            w.cost += Number(cc[i]) || 0;
+            w.out += Number(oc[i]) || 0;
+            if (w.signups != null) w.signups += Number(sc[i]) || 0;
+          }
+          setWords(Object.keys(m).map(function (k) { return m[k]; }).filter(function (w) { return w.cost > 0; }));
+        } catch (e) { setWords([]); }
+      });
+    });
+  }
+
+  new ResizeObserver(function () { draw(); }).observe(document.getElementById('cloud-wrap'));
+})();
+</script>
+</body>
+</html>
