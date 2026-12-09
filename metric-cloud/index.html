@@ -14,7 +14,7 @@
     word     (column)   label
     cost     (column)   spend (sizes the word)
     outcome  (column)   outcomes, e.g. activations (colors the word via cost per outcome)
-    signups  (column)   optional extra count shown in the panel
+    signups  (column)   optional registrations count shown in the panel (editor label "registrations")
     group    (column)   optional subtitle (e.g. campaign)
     exclude  (text)     comma-separated words to skip (e.g. "(not tracked),All other keywords")
     outcomeLabel (text) e.g. "activation" (default "outcome")
@@ -159,7 +159,7 @@
     document.getElementById('p-word').textContent = w.text;
     document.getElementById('p-sub').textContent = w.group || '';
     var h = stat('Spend', money(w.cost));
-    if (w.signups != null) h += stat('Signups', Math.round(w.signups).toLocaleString('en-US'));
+    if (w.signups != null) h += stat('Registrations', Math.round(w.signups).toLocaleString('en-US'));
     h += stat(outLabel + 's', Math.round(w.out).toLocaleString('en-US'));
     h += stat('Cost per ' + outLabel, w.cpa != null ? money(w.cpa) : '–');
     if (w.cpa != null && median != null) h += stat('vs median word', (w.cpa / median).toFixed(1) + '×');
@@ -182,7 +182,7 @@
       { name: 'word', type: 'column', source: 'source', allowMultiple: false },
       { name: 'cost', type: 'column', source: 'source', allowMultiple: false },
       { name: 'outcome', type: 'column', source: 'source', allowMultiple: false },
-      { name: 'signups', type: 'column', source: 'source', allowMultiple: false },
+      { name: 'signups', label: 'Registrations', type: 'column', source: 'source', allowMultiple: false },
       { name: 'group', type: 'column', source: 'source', allowMultiple: false },
       { name: 'exclude', type: 'text', label: 'Skip words (comma-separated)' },
       { name: 'outcomeLabel', type: 'text', label: 'Outcome name (e.g. activation)' }
