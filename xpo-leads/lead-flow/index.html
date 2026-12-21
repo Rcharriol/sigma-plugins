@@ -8,7 +8,7 @@
   A flow (Sankey-style) from platform leads to members: one node per stage, a band carrying what continues,
   a band peeling down for what drops off, an amber band dropping in when a stage is bigger than the one before
   (e.g. StretchLab sells packages to people who never booked a class), and a red leak for cancellations.
-  Brand pills on top (All + each brand, biggest first). Paid revenue per ClubReady lead on the right.
+  Brand pills on top (All + each brand, biggest first). Lead → member, booked rate and show rate on the right.
 
   Editor panel: source (element); brand, native, crleads, booked, attended, package, member, cancel, revenue (columns).
   Rows can be at any grain: the plugin sums them per brand, counting identical repeated rows once (grouped tables repeat
@@ -177,7 +177,7 @@
     document.getElementById('side').innerHTML =
       '<div><div class="k">Lead → member</div><div class="v acc">' + pct(t.member || 0, cr) + '</div><div class="s">members per ClubReady lead</div></div>' +
       '<div><div class="k">Booked rate</div><div class="v">' + pct(t.booked || 0, cr) + '</div><div class="s">ClubReady leads who booked</div></div>' +
-      '<div><div class="k">Paid revenue</div><div class="v">' + money(t.revenue || 0) + '</div><div class="s">' + (cr ? money((t.revenue || 0) / cr) : '–') + ' per ClubReady lead</div></div>';
+      '<div><div class="k">Show rate</div><div class="v">' + pct(t.attended || 0, t.booked || 0) + '</div><div class="s">booked classes attended</div></div>';
   }
 
   var tip = document.getElementById('tip');
