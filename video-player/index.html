@@ -5,7 +5,8 @@
   Hosted on GitHub Pages (public repo Rcharriol/sigma-plugins); this copy in the Exverus repo is the source of truth.
 
   One row  -> one big player filling the element (poster first, click to play, controls on).
-  Several  -> a grid of poster cards; click one to play it in an overlay.
+  Several  -> a grid of cards in the element's row order (2026-12-22: image concepts too, as plain picture cards).
+              Hovering a video card plays it muted inside the card; leaving stops it. Click = big player with sound.
   Video links are presigned Snowflake stage links (SIGMA_BUILD.HABIT.CREATIVE_VIDEOS, valid 7 days).
 
   Editor panel: source (element); video, poster, title, caption (columns).
@@ -27,8 +28,13 @@
   .card { border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden; cursor: pointer; background: #fff; }
   .card:hover { box-shadow: 0 4px 14px rgba(0,0,0,.08); }
   .thumb { position: relative; aspect-ratio: 9 / 16; background: #111; }
-  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: .92; }
+  .thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb video { position: absolute; inset: 0; opacity: 0; transition: opacity .15s; }
+  .card.playing .thumb video { opacity: 1; }
+  .card.playing .play { display: none; }
+  .card.still { cursor: default; }
   .play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+  .play { pointer-events: none; }
   .play span { width: 46px; height: 46px; border-radius: 50%; background: rgba(255,255,255,.9); display: flex; align-items: center; justify-content: center; font-size: 18px; padding-left: 4px; box-sizing: border-box; }
   .body { padding: 7px 9px 9px; }
   #empty { display: none; padding: 30px; text-align: center; color: #9ca3af; font-size: 13px; }
@@ -40,7 +46,7 @@
 <body>
 <div id="single"><video id="v1" controls playsinline preload="metadata"></video><div class="ttl" id="t1"></div><div class="cap" id="c1"></div></div>
 <div id="grid"></div>
-<div id="empty">No video for this selection (static images have none)</div>
+<div id="empty">Nothing to show for this selection</div>
 <div id="overlay"><video id="v2" controls playsinline></video></div>
 
 <!-- React must load before the SDK UMD build, or SigmaPlugin.client is never created. -->
@@ -60,11 +66,12 @@
   }
 
   function render() {
-    var vids = rows.filter(function (r) { return r.video; });
+    var vids = rows.filter(function (r) { return r.video || r.poster; });
+    var one = vids.length === 1 && vids[0].video;
     $('empty').style.display = vids.length ? 'none' : 'block';
-    $('single').style.display = vids.length === 1 ? 'flex' : 'none';
-    $('grid').style.display = vids.length > 1 ? 'grid' : 'none';
-    if (vids.length === 1) {
+    $('single').style.display = one ? 'flex' : 'none';
+    $('grid').style.display = vids.length && !one ? 'grid' : 'none';
+    if (one) {
       var r = vids[0], v = $('v1');
       // only reset the player when the video changes, so a data refresh doesn't stop playback
       if (shownSingle !== r.video) { v.src = r.video; v.poster = r.poster || ''; shownSingle = r.video; }
@@ -74,13 +81,31 @@
     }
     shownSingle = null; $('v1').removeAttribute('src');
     $('grid').innerHTML = vids.map(function (r, i) {
-      return '<div class="card" data-i="' + i + '"><div class="thumb">' + (r.poster ? '<img loading="lazy" src="' + esc(r.poster) + '" alt="">' : '') +
-        '<div class="play"><span>&#9654;</span></div></div><div class="body"><div class="ttl">' + esc(r.title) + '</div>' +
+      return '<div class="card' + (r.video ? '' : ' still') + '" data-i="' + i + '"><div class="thumb">' + (r.poster ? '<img loading="lazy" src="' + esc(r.poster) + '" alt="">' : '') +
+        (r.video ? '<div class="play"><span>&#9654;</span></div>' : '') + '</div><div class="body"><div class="ttl">' + esc(r.title) + '</div>' +
         (r.caption ? '<div class="cap">' + esc(r.caption) + '</div>' : '') + '</div></div>';
     }).join('');
     [].forEach.call($('grid').querySelectorAll('.card'), function (el) {
+      var r = vids[Number(el.getAttribute('data-i'))];
+      if (!r.video) return;
+      var hv = null;
+      // hover: a muted inline video, loaded only on first hover (files are 1-40 MB)
+      el.addEventListener('mouseenter', function () {
+        if (!hv) {
+          hv = document.createElement('video');
+          hv.muted = true; hv.loop = true; hv.playsInline = true; hv.preload = 'auto'; hv.src = r.video;
+          el.querySelector('.thumb').appendChild(hv);
+        }
+        el.className = 'card playing';
+        var p = hv.play(); if (p && p.catch) p.catch(function () {});
+      });
+      el.addEventListener('mouseleave', function () {
+        el.className = 'card';
+        if (hv) { hv.pause(); hv.currentTime = 0; }
+      });
       el.addEventListener('click', function () {
-        var r = vids[Number(el.getAttribute('data-i'))], v = $('v2');
+        if (hv) hv.pause();
+        var v = $('v2');
         v.src = r.video; v.poster = r.poster || ''; $('overlay').className = 'open'; v.play();
       });
     });
